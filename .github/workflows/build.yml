@@ -1,6 +1,9 @@
 name: Build
 on: [push]
 
+env:
+  GO_VERSION: stable
+
 jobs:
 
   linting:
@@ -9,14 +12,19 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v2
+      - name: Install Go
+        uses: actions/setup-go@v7
         with:
-          version: v1.29
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
 
   test:
     name: Test
@@ -24,15 +32,15 @@ jobs:
 
     steps:
 
-    - name: Install Go
-      uses: actions/setup-go@v2
-      with:
-        go-version: 1.15
-
     - name: Checkout
-      uses: actions/checkout@v2
+      uses: actions/checkout@v7
       with:
         fetch-depth: 1
 
+    - name: Install Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: ${{ env.GO_VERSION }}
+
     - name: Test
-      run: make test
+      run: go test ./...
