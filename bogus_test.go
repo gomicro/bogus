@@ -2,11 +2,16 @@ package bogus
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -64,6 +69,175 @@ func TestHitRecords(t *testing.T) {
 	assert.Equal(t, url.Values{"foo": {"bar"}, "baz": {"fiz"}}, records[2].Query)
 	assert.Equal(t, "put body", string(records[2].Body))
 	assert.Equal(t, "custom value 01", records[2].Header.Get("X-CustomHeader01"))
+}
+
+func TestHitRecordsReturnsSliceSnapshot(t *testing.T) {
+	t.Parallel()
+
+	server, address := newTestServer(t)
+	request(t, http.MethodGet, address, nil)
+
+	records := server.HitRecords()
+	if !assert.Len(t, records, 1) {
+		return
+	}
+	records[0] = HitRecord{Path: "/changed"}
+
+	assert.Equal(t, "/", server.HitRecords()[0].Path)
+}
+
+func TestRequestBodyReadFailure(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+	path := server.AddPath("/").SetMethods(http.MethodPost)
+	req := httptest.NewRequest(http.MethodPost, "/", io.NopCloser(failingBody{}))
+	recorder := httptest.NewRecorder()
+
+	server.HandlePaths(recorder, req)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, 1, server.Hits())
+	assert.Empty(t, server.HitRecords())
+	assert.Equal(t, 0, path.Hits())
+}
+
+func TestConcurrentRequestsAndAccess(t *testing.T) {
+	t.Parallel()
+
+	const requests = 40
+	server, address := newTestServer(t)
+	path := server.AddPath("/").
+		SetMethods(http.MethodGet).
+		SetParams(url.Values{"q": {"value"}})
+	client := &http.Client{}
+	start := make(chan struct{})
+	errs := make(chan error, requests)
+	var wg sync.WaitGroup
+
+	wg.Add(requests + 1)
+	for i := 0; i < requests; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+
+			resp, err := client.Get(address + "?q=value")
+			if err != nil {
+				errs <- err
+				return
+			}
+
+			err = resp.Body.Close()
+			if err != nil {
+				errs <- err
+				return
+			}
+
+			if resp.StatusCode != http.StatusOK {
+				errs <- fmt.Errorf("unexpected status: %d", resp.StatusCode)
+				return
+			}
+
+			hits := server.Hits()
+			records := server.HitRecords()
+			pathHits := path.Hits()
+			if hits > requests || len(records) > requests || pathHits > requests {
+				errs <- errors.New("request count exceeded the number of requests")
+				return
+			}
+
+			if server.AddPath("/") != path {
+				errs <- errors.New("path configuration was not reused")
+			}
+		}()
+	}
+
+	go func() {
+		defer wg.Done()
+		<-start
+
+		for i := 0; i < requests; i++ {
+			server.AddPath(fmt.Sprintf("/other/%d", i))
+			path.SetMethods(http.MethodGet)
+			path.SetParams(url.Values{"q": {"value"}})
+			path.SetHeaders(map[string]string{"X-Test": "value"})
+			path.SetPayload([]byte("payload"))
+			path.SetStatus(http.StatusOK)
+		}
+	}()
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		assert.NoError(t, err)
+	}
+	assert.Equal(t, requests, server.Hits())
+	assert.Len(t, server.HitRecords(), requests)
+	assert.Equal(t, requests, path.Hits())
+}
+
+func TestBlockedBodyReadDoesNotBlockServerState(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+	body := &blockingBody{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", io.NopCloser(body))
+	done := make(chan struct{})
+	var accessed chan struct{}
+
+	go func() {
+		defer close(done)
+		server.HandlePaths(httptest.NewRecorder(), req)
+	}()
+	defer func() {
+		close(body.release)
+		<-done
+		if accessed != nil {
+			<-accessed
+		}
+	}()
+
+	select {
+	case <-body.started:
+	case <-time.After(5 * time.Second):
+		t.Error("body read did not start")
+		return
+	}
+
+	accessed = make(chan struct{})
+	go func() {
+		server.AddPath("/other")
+		close(accessed)
+	}()
+
+	select {
+	case <-accessed:
+	case <-time.After(5 * time.Second):
+		t.Error("server state blocked while reading a request body")
+	}
+}
+
+type failingBody struct{}
+
+func (failingBody) Read(buf []byte) (int, error) {
+	n := copy(buf, "partial")
+	return n, errors.New("body read failure")
+}
+
+type blockingBody struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (body *blockingBody) Read([]byte) (int, error) {
+	close(body.started)
+	<-body.release
+	return 0, io.EOF
 }
 
 func TestAddPath(t *testing.T) {
