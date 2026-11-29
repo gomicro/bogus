@@ -1,5 +1,5 @@
-// Package bogus provides a minimal set of helpers on top of the
-// net/http/httptest package
+// Package bogus provides configurable HTTP servers for tests.
+// Server configuration and recorded requests are not safe for concurrent access.
 package bogus
 
 import (
@@ -13,9 +13,9 @@ import (
 	"github.com/gomicro/bogus/paths"
 )
 
-// HitRecord represents a recording of information from a single hit againstr
-// the bogus server
+// HitRecord contains the method, path, query, body, and headers of a request.
 type HitRecord struct {
+	// Verb is the HTTP request method.
 	Verb   string
 	Path   string
 	Query  url.Values
@@ -23,7 +23,7 @@ type HitRecord struct {
 	Header http.Header
 }
 
-// Bogus represents a test server
+// Bogus records requests to a configurable HTTP test server.
 type Bogus struct {
 	server     *httptest.Server
 	hits       int
@@ -31,7 +31,7 @@ type Bogus struct {
 	hitRecords []HitRecord
 }
 
-// New returns a newly intitated bogus server
+// New starts an HTTP test server.
 func New() *Bogus {
 	b := &Bogus{
 		paths: map[string]*paths.Path{},
@@ -41,8 +41,7 @@ func New() *Bogus {
 	return b
 }
 
-// AddPath adds a new path to the bogus server handler and returns the new path
-// for further configuration
+// AddPath configures an endpoint, returning its existing configuration if present.
 func (b *Bogus) AddPath(path string) *paths.Path {
 	if _, ok := b.paths[path]; !ok {
 		b.paths[path] = paths.New()
@@ -51,13 +50,12 @@ func (b *Bogus) AddPath(path string) *paths.Path {
 	return b.paths[path]
 }
 
-// Close calls the close method for the underlying httptest server
+// Close shuts down the server and waits for outstanding requests.
 func (b *Bogus) Close() {
 	b.server.Close()
 }
 
-// HandlePaths implements the http handler interface and decides how to respond
-// based on the paths configured
+// HandlePaths records the request and routes it by path, returning 404 if unknown.
 func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	b.hits++
 
@@ -82,17 +80,17 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	path.HandleRequest(w, r)
 }
 
-// Hits returns the total number of hits seen against the bogus server
+// Hits counts all requests, including those to unknown paths.
 func (b *Bogus) Hits() int {
 	return b.hits
 }
 
-// HitRecords returns a slice of the hit records recorded for inspection
+// HitRecords returns the underlying slice of recorded requests.
 func (b *Bogus) HitRecords() []HitRecord {
 	return b.hitRecords
 }
 
-// HostPort returns the host and port number of the bogus server
+// HostPort returns the listening host and port as strings.
 func (b *Bogus) HostPort() (string, string) {
 	h, p, _ := net.SplitHostPort(b.server.URL[7:])
 	return h, p

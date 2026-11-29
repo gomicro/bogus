@@ -1,3 +1,4 @@
+// Package paths configures and handles endpoints on a bogus HTTP test server.
 package paths
 
 import (
@@ -6,8 +7,9 @@ import (
 	"strings"
 )
 
-// Path represents an endpoint added to a bogus server and how it should respond
+// Path configures an endpoint's request matching and response.
 type Path struct {
+	// Hits counts requests that match the configured method and query parameters.
 	Hits    int
 	headers map[string]string
 	payload []byte
@@ -16,36 +18,32 @@ type Path struct {
 	params  url.Values
 }
 
-// New returns a newly instantiated path object with everything initialized as
-// needed.
+// New creates a path with status 200 and no allowed methods.
 func New() *Path {
 	return &Path{
 		status: http.StatusOK,
 	}
 }
 
-// SetHeaders sets the response headers for the path and returns the path for
-// additional configuration
+// SetHeaders replaces the headers applied to responses from this path.
 func (p *Path) SetHeaders(headers map[string]string) *Path {
 	p.headers = headers
 	return p
 }
 
-// SetPayload sets the response payload for the path and returns the path for
-// additional configuration
+// SetPayload replaces the response body for matching requests.
 func (p *Path) SetPayload(payload []byte) *Path {
 	p.payload = payload
 	return p
 }
 
-// SetStatus sets the http status for the path and returns the path for
-// additional configuration
+// SetStatus replaces the HTTP status for matching requests.
 func (p *Path) SetStatus(status int) *Path {
 	p.status = status
 	return p
 }
 
-// SetMethods accepts a list of methods the path should respond to
+// SetMethods replaces allowed methods, normalizing the input slice to uppercase.
 func (p *Path) SetMethods(methods ...string) *Path {
 	for i, m := range methods {
 		methods[i] = strings.ToUpper(m)
@@ -55,15 +53,13 @@ func (p *Path) SetMethods(methods ...string) *Path {
 	return p
 }
 
-// SetParams sets the expected params and returns path
+// SetParams replaces the required query parameters for matching requests.
 func (p *Path) SetParams(params url.Values) *Path {
 	p.params = params
 	return p
 }
 
-// HandleRequest writes to the response writer based how it is configured to
-// handle the request.  If it is not configured to handle the requet it will
-// return a forbidden status.
+// HandleRequest rejects unmatched methods or query parameters with status 403.
 func (p *Path) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	payload := []byte("")
 	status := http.StatusForbidden
