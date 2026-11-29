@@ -1,5 +1,6 @@
 // Package bogus provides configurable HTTP servers for tests.
-// Server configuration and recorded requests are not safe for concurrent access.
+// Callers must not mutate supplied configuration or nested recorded data
+// concurrently with server operations.
 package bogus
 
 import (
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 
 	"github.com/gomicro/bogus/paths"
 )
@@ -23,9 +25,13 @@ type HitRecord struct {
 	Header http.Header
 }
 
-// Bogus records requests to a configurable HTTP test server.
+// Bogus records requests to a configurable HTTP test server. Do not copy a
+// Bogus after its first use.
 type Bogus struct {
-	server     *httptest.Server
+	server *httptest.Server
+
+	// mu protects hits, paths, and hitRecords.
+	mu         sync.RWMutex
 	hits       int
 	paths      map[string]*paths.Path
 	hitRecords []HitRecord
@@ -43,6 +49,9 @@ func New() *Bogus {
 
 // AddPath configures an endpoint, returning its existing configuration if present.
 func (b *Bogus) AddPath(path string) *paths.Path {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	if _, ok := b.paths[path]; !ok {
 		b.paths[path] = paths.New()
 	}
@@ -55,13 +64,22 @@ func (b *Bogus) Close() {
 	b.server.Close()
 }
 
-// HandlePaths records the request and routes it by path, returning 404 if unknown.
+// HandlePaths records and routes requests, returning 400 on body read failure or
+// 404 for an unknown path.
 func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
+	b.mu.Lock()
 	b.hits++
+	b.mu.Unlock()
 
-	bodyBytes, _ := io.ReadAll(r.Body)
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+
 	r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 
+	b.mu.Lock()
 	b.hitRecords = append(b.hitRecords, HitRecord{
 		Verb:   r.Method,
 		Path:   r.URL.Path,
@@ -71,6 +89,8 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	})
 
 	path, ok := b.paths[r.URL.Path]
+	b.mu.Unlock()
+
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("Not Found")) //nolint:errcheck // A failed write cannot be recovered after sending headers.
@@ -80,14 +100,28 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	path.HandleRequest(w, r)
 }
 
-// Hits counts all requests, including those to unknown paths.
+// Hits counts all requests, including those with body read failures or unknown paths.
 func (b *Bogus) Hits() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
 	return b.hits
 }
 
-// HitRecords returns the underlying slice of recorded requests.
+// HitRecords returns a slice snapshot. Nested data remains shared and must not
+// be mutated concurrently with server operations or other readers.
 func (b *Bogus) HitRecords() []HitRecord {
-	return b.hitRecords
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	if b.hitRecords == nil {
+		return nil
+	}
+
+	records := make([]HitRecord, len(b.hitRecords))
+	copy(records, b.hitRecords)
+
+	return records
 }
 
 // HostPort returns the listening host and port as strings.
