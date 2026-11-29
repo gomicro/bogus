@@ -8,7 +8,7 @@ servers and inspecting their recorded requests.
 <TechStack>
 
 - Use latest Go; see `go.mod` for the module directive and CI for its toolchain.
-- Tests use Goblin and Gomega; CI runs `golangci-lint`.
+- Tests use `testify/assert`; CI runs `golangci-lint`.
 
 </TechStack>
 
@@ -58,6 +58,7 @@ golangci-lint run ./...
 <KeyConventions>
 
 - Close each server created in tests.
+- Use independent parallel tests; do not share a server across parallel tests.
 - Preserve request recording and per-path response behavior when changing routing.
 - Configure allowed methods explicitly when adding a path.
 - Do not assume concurrent access to server state is safe.
