@@ -2,129 +2,77 @@ package paths
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
-	"github.com/franela/goblin"
-	"github.com/gomicro/penname"
-	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/assert"
 )
 
-func TestBogus(t *testing.T) {
-	g := goblin.Goblin(t)
-	RegisterFailHandler(func(m string, _ ...int) { g.Fail(m) })
+func TestPathResponse(t *testing.T) {
+	t.Parallel()
 
-	g.Describe("Paths", func() {
-		g.Describe("Payload & Status", func() {
-			g.It("should set a payload", func() {
-				payload := []byte("some payload")
-				p := New().
-					SetPayload(payload)
+	path := New().
+		SetMethods(http.MethodGet).
+		SetPayload([]byte("response payload")).
+		SetStatus(http.StatusTeapot).
+		SetHeaders(map[string]string{"Content-Type": "text/plain"})
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
 
-				Expect(string(p.payload)).To(Equal(string(payload)))
-			})
+	path.HandleRequest(recorder, req)
 
-			g.It("should set a status", func() {
-				status := http.StatusTeapot
-				p := New().
-					SetStatus(status)
+	assert.Equal(t, http.StatusTeapot, recorder.Code)
+	assert.Equal(t, "response payload", recorder.Body.String())
+	assert.Equal(t, "text/plain", recorder.Header().Get("Content-Type"))
+	assert.Equal(t, 1, path.Hits)
+}
 
-				Expect(p.status).To(Equal(status))
-			})
+func TestPathMethods(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		methods []string
+		request string
+		status  int
+	}{
+		{name: "no methods", request: http.MethodGet, status: http.StatusForbidden},
+		{name: "allowed get", methods: []string{"GET"}, request: http.MethodGet, status: http.StatusOK},
+		{name: "allowed put", methods: []string{"GET", "PUT"}, request: http.MethodPut, status: http.StatusOK},
+		{name: "disallowed post", methods: []string{"GET", "PUT"}, request: http.MethodPost, status: http.StatusForbidden},
+		{name: "disallowed put", methods: []string{"GET"}, request: http.MethodPut, status: http.StatusForbidden},
+		{name: "lowercase get", methods: []string{"get", "post", "put"}, request: http.MethodGet, status: http.StatusOK},
+		{name: "lowercase post", methods: []string{"get", "post", "put"}, request: http.MethodPost, status: http.StatusOK},
+		{name: "lowercase put", methods: []string{"get", "post", "put"}, request: http.MethodPut, status: http.StatusOK},
+	}
+
+	for i := range tests {
+		test := tests[i]
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := New().SetMethods(test.methods...)
+			recorder := httptest.NewRecorder()
+			req := httptest.NewRequest(test.request, "/", nil)
+
+			path.HandleRequest(recorder, req)
+
+			assert.Equal(t, test.status, recorder.Code)
 		})
+	}
+}
 
-		g.Describe("Setting Headers", func() {
-			g.It("should allow setting headers for paths", func() {
-				headers := map[string]string{
-					"Content-Type": "plain/text",
-				}
-				p := New().
-					SetHeaders(headers)
+func TestPathReplacesMethods(t *testing.T) {
+	t.Parallel()
 
-				Expect(p.headers["Content-Type"]).To(Equal("plain/text"))
-				Expect(p.headers).To(Equal(headers))
-			})
-		})
+	path := New().SetMethods(http.MethodPost)
+	path.SetMethods("get")
 
-		g.Describe("Setting Methods", func() {
-			g.It("should allow setting methods for paths", func() {
-				p := New().
-					SetMethods("GET")
+	get := httptest.NewRecorder()
+	path.HandleRequest(get, httptest.NewRequest(http.MethodGet, "/", nil))
+	post := httptest.NewRecorder()
+	path.HandleRequest(post, httptest.NewRequest(http.MethodPost, "/", nil))
 
-				Expect(len(p.methods)).To(Equal(1))
-				Expect(p.methods[0]).To(Equal("GET"))
-
-				p.SetMethods("get", "post", "put")
-
-				Expect(len(p.methods)).To(Equal(3))
-				Expect(p.methods[0]).To(Equal("GET"))
-				Expect(p.methods[1]).To(Equal("POST"))
-				Expect(p.methods[2]).To(Equal("PUT"))
-			})
-		})
-
-		g.Describe("Checking Methods", func() {
-			g.It("should return true if a path has a method", func() {
-				p := New().
-					SetMethods("GET")
-
-				ok := p.hasMethod("GET")
-				Expect(ok).To(BeTrue())
-
-				p.SetMethods("GET", "PUT")
-
-				ok = p.hasMethod("PUT")
-				Expect(ok).To(BeTrue())
-
-				ok = p.hasMethod("GET")
-				Expect(ok).To(BeTrue())
-			})
-
-			g.It("should return false if a path does not have a method", func() {
-				p := New().
-					SetMethods("GET", "PUT")
-
-				ok := p.hasMethod("PUT")
-				Expect(ok).To(BeTrue())
-
-				ok = p.hasMethod("GET")
-				Expect(ok).To(BeTrue())
-
-				ok = p.hasMethod("POST")
-				Expect(ok).To(BeFalse())
-			})
-
-			g.It("should return false if no methods are set", func() {
-				p := New()
-
-				ok := p.hasMethod("GET")
-				Expect(ok).To(BeFalse())
-			})
-		})
-
-		g.Describe("Handling Methods", func() {
-			g.It("shouldn't allow putting to a get path", func() {
-				p := New().
-					SetMethods("GET")
-				w := penname.New()
-				r := &http.Request{
-					Method: "PUT",
-				}
-
-				p.HandleRequest(w, r)
-				Expect(string(w.WrittenHeaders)).To(Equal("Header: 403"))
-			})
-
-			g.It("should allow putting to a put path", func() {
-				p := New().
-					SetMethods("PUT")
-				w := penname.New()
-				r := &http.Request{
-					Method: "PUT",
-				}
-
-				p.HandleRequest(w, r)
-				Expect(string(w.WrittenHeaders)).To(Equal("Header: 200"))
-			})
-		})
-	})
+	assert.Equal(t, http.StatusOK, get.Code)
+	assert.Equal(t, http.StatusForbidden, post.Code)
 }
