@@ -31,6 +31,10 @@ go test ./...
 ```
 
 ```sh
+go test -race ./...
+```
+
+```sh
 golangci-lint run ./...
 ```
 
@@ -48,10 +52,12 @@ golangci-lint run ./...
 <ArchitectureNotes>
 
 - `New` starts an HTTP `httptest.Server`; `Close` releases it.
-- The server records requests before routing; unknown paths return 404.
+- The server records requests before routing; failed body reads return 400 without a record.
+- Unknown paths return 404; all attempted requests count as hits.
 - A path requires an explicitly configured method and matching query parameters;
   unmatched requests return 403.
-- Request records, hit counts, and path configuration are not synchronized.
+- Server and path state are synchronized; `HitRecords` copies only the outer slice.
+- Callers must not mutate supplied configuration or nested recorded data concurrently.
 
 </ArchitectureNotes>
 
@@ -61,7 +67,8 @@ golangci-lint run ./...
 - Use independent parallel tests; do not share a server across parallel tests.
 - Preserve request recording and per-path response behavior when changing routing.
 - Configure allowed methods explicitly when adding a path.
-- Do not assume concurrent access to server state is safe.
+- Use `Path.Hits()` instead of accessing the former hit-count field.
+- Do not copy a `Bogus` or `Path` after first use.
 - Regenerate dependencies with Go tooling; do not edit `vendor/` directly.
 
 </KeyConventions>
