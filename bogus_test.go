@@ -2,7 +2,7 @@ package bogus
 
 import (
 	"bytes"
-	"io/ioutil"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -37,14 +37,14 @@ func TestBogus(t *testing.T) {
 		g.It("should count hits against the server", func() {
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port))
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 			Expect(server.Hits()).To(Equal(1))
 		})
 
 		g.It("should track full hit records", func() {
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port))
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
 			_, err = http.Post(
 				"http://"+net.JoinHostPort(host, port)+"/foo/bar",
@@ -98,7 +98,7 @@ func TestBogus(t *testing.T) {
 
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port))
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
 			Expect(resp.StatusCode).To(Equal(s1))
 			Expect(server.Hits()).To(Equal(1))
@@ -115,7 +115,7 @@ func TestBogus(t *testing.T) {
 
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port) + "?q=value")
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
 			Expect(resp.StatusCode).To(Equal(s1))
 			Expect(server.Hits()).To(Equal(1))
@@ -134,9 +134,9 @@ func TestBogus(t *testing.T) {
 
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port))
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
-			body, err := ioutil.ReadAll(resp.Body)
+			body, err := io.ReadAll(resp.Body)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(body)).To(Equal(p1))
 			Expect(server.Hits()).To(Equal(1))
@@ -144,7 +144,7 @@ func TestBogus(t *testing.T) {
 			resp, err = http.Get("http://" + net.JoinHostPort(host, port) + "/foo/bar")
 			Expect(err).NotTo(HaveOccurred())
 
-			body, err = ioutil.ReadAll(resp.Body)
+			body, err = io.ReadAll(resp.Body)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(body)).To(Equal(p2))
 			Expect(server.Hits()).To(Equal(2))
@@ -157,9 +157,9 @@ func TestBogus(t *testing.T) {
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port) + "/foo/bar/baz")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
-			body, err := ioutil.ReadAll(resp.Body)
+			body, err := io.ReadAll(resp.Body)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(body)).To(Equal("Not Found"))
 		})
@@ -177,7 +177,7 @@ func TestBogus(t *testing.T) {
 
 			resp, err := http.Get("http://" + net.JoinHostPort(host, port))
 			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
+			defer closeResponse(t, resp)
 
 			Expect(resp.Header.Get("Content-Type")).To(Equal("plain/text"))
 
@@ -187,4 +187,13 @@ func TestBogus(t *testing.T) {
 			Expect(resp.Header.Get("Content-Type")).To(Equal("application/json"))
 		})
 	})
+}
+
+func closeResponse(t *testing.T, resp *http.Response) {
+	t.Helper()
+
+	err := resp.Body.Close()
+	if err != nil {
+		t.Errorf("closing response body: %v", err)
+	}
 }

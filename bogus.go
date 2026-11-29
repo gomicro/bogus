@@ -4,7 +4,7 @@ package bogus
 
 import (
 	"bytes"
-	"io/ioutil"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -61,9 +61,8 @@ func (b *Bogus) Close() {
 func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	b.hits++
 
-	bodyBytes, _ := ioutil.ReadAll(r.Body)
-	r.Body = ioutil.NopCloser(bytes.NewBuffer(bodyBytes))
-	defer r.Body.Close()
+	bodyBytes, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 
 	b.hitRecords = append(b.hitRecords, HitRecord{
 		Verb:   r.Method,
@@ -76,7 +75,7 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 	path, ok := b.paths[r.URL.Path]
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
-		w.Write([]byte("Not Found")) //nolint,errcheck
+		w.Write([]byte("Not Found")) //nolint:errcheck // A failed write cannot be recovered after sending headers.
 		return
 	}
 

@@ -2,7 +2,7 @@ package bogus_test
 
 import (
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"testing"
 
@@ -27,13 +27,18 @@ func ExampleBogus() {
 	if err != nil {
 		t.Errorf("expected nil error, got %v", err.Error())
 	}
-	defer resp.Body.Close()
+	defer func() {
+		err := resp.Body.Close()
+		if err != nil {
+			t.Errorf("closing response body: %v", err)
+		}
+	}()
 
 	if server.Hits() != 1 {
 		t.Errorf("expected server to be hit once, got %v", server.Hits())
 	}
 
-	bodyBytes, err := ioutil.ReadAll(resp.Body)
+	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Errorf("expected nil error, got: %v", err.Error())
 	}
@@ -89,11 +94,16 @@ func ExampleBogus_goblinGomega() {
 
 			resp, err := http.Get(fmt.Sprintf("https://%v:%v", host, port))
 			Expect(err).To(BeNil())
-			defer resp.Body.Close()
+			defer func() {
+				err := resp.Body.Close()
+				if err != nil {
+					t.Errorf("closing response body: %v", err)
+				}
+			}()
 
 			Expect(server.Hits()).To(Equal(1))
 
-			bodyBytes, err := ioutil.ReadAll(resp.Body)
+			bodyBytes, err := io.ReadAll(resp.Body)
 			Expect(err).To(BeNil())
 			Expect(string(bodyBytes)).To(Equal("some return payload"))
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
