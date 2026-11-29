@@ -1,5 +1,5 @@
 // Package paths configures and handles endpoints on a bogus HTTP test server.
-// Callers must not mutate supplied configuration concurrently with path operations.
+// Setters copy their inputs; callers must not mutate an input during its call.
 package paths
 
 import (
@@ -29,21 +29,35 @@ func New() *Path {
 	}
 }
 
-// SetHeaders replaces the headers applied to responses from this path.
+// SetHeaders copies and replaces the headers applied to responses from this path.
 func (p *Path) SetHeaders(headers map[string]string) *Path {
+	var copied map[string]string
+	if headers != nil {
+		copied = make(map[string]string, len(headers))
+		for header, value := range headers {
+			copied[header] = value
+		}
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.headers = headers
+	p.headers = copied
 	return p
 }
 
-// SetPayload replaces the response body for matching requests.
+// SetPayload copies and replaces the response body for matching requests.
 func (p *Path) SetPayload(payload []byte) *Path {
+	var copied []byte
+	if payload != nil {
+		copied = make([]byte, len(payload))
+		copy(copied, payload)
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.payload = payload
+	p.payload = copied
 	return p
 }
 
@@ -56,27 +70,45 @@ func (p *Path) SetStatus(status int) *Path {
 	return p
 }
 
-// SetMethods replaces allowed methods, normalizing the input slice in place.
-// Do not pass the same slice to concurrent calls.
+// SetMethods copies and normalizes the allowed methods to uppercase.
 func (p *Path) SetMethods(methods ...string) *Path {
+	var copied []string
+	if methods != nil {
+		copied = make([]string, len(methods))
+		for i, method := range methods {
+			copied[i] = strings.ToUpper(method)
+		}
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	for i, m := range methods {
-		methods[i] = strings.ToUpper(m)
-	}
-
-	p.methods = methods
+	p.methods = copied
 	return p
 }
 
-// SetParams replaces the required query parameters. Values match without regard
-// to order, but duplicate counts must match.
+// SetParams copies and replaces the required query parameters. Values match
+// without regard to order, but duplicate counts must match.
 func (p *Path) SetParams(params url.Values) *Path {
+	var copied url.Values
+	if params != nil {
+		copied = make(url.Values, len(params))
+		for key, values := range params {
+			if values == nil {
+				copied[key] = nil
+				continue
+			}
+
+			copiedValues := make([]string, len(values))
+			copy(copiedValues, values)
+			copied[key] = copiedValues
+		}
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.params = params
+	p.params = copied
 	return p
 }
 

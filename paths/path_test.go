@@ -29,6 +29,35 @@ func TestPathResponse(t *testing.T) {
 	assert.Equal(t, 1, path.Hits())
 }
 
+func TestPathOwnsConfigurationInputs(t *testing.T) {
+	t.Parallel()
+
+	headers := map[string]string{"X-Test": "original"}
+	payload := []byte("payload")
+	methods := []string{"get"}
+	params := url.Values{"q": {"first", "second"}}
+	path := New().
+		SetHeaders(headers).
+		SetPayload(payload).
+		SetMethods(methods...).
+		SetParams(params)
+
+	assert.Equal(t, []string{"get"}, methods)
+	headers["X-Test"] = "changed"
+	payload[0] = 'X'
+	methods[0] = "POST"
+	params["q"][0] = "changed"
+	delete(params, "q")
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/?q=second&q=first", nil)
+	path.HandleRequest(recorder, req)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "original", recorder.Header().Get("X-Test"))
+	assert.Equal(t, "payload", recorder.Body.String())
+}
+
 func TestPathMethods(t *testing.T) {
 	t.Parallel()
 
@@ -174,5 +203,86 @@ func (writer *blockingWriter) WriteHeader(int) {
 }
 
 func (*blockingWriter) Write(payload []byte) (int, error) {
+	return len(payload), nil
+}
+
+func TestPathPreservesNilAndEmptyPayloads(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		payload []byte
+		wantNil bool
+	}{
+		{name: "nil", payload: nil, wantNil: true},
+		{name: "empty", payload: []byte{}, wantNil: false},
+	}
+
+	for i := range tests {
+		test := tests[i]
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := New().SetMethods(http.MethodGet).SetPayload(test.payload)
+			writer := &payloadWriter{header: make(http.Header)}
+			path.HandleRequest(writer, httptest.NewRequest(http.MethodGet, "/", nil))
+
+			assert.Equal(t, test.wantNil, writer.nilPayload)
+		})
+	}
+}
+
+func TestConcurrentInputMutationAndHandling(t *testing.T) {
+	t.Parallel()
+
+	headers := map[string]string{"X-Test": "original"}
+	payload := []byte("payload")
+	methods := []string{"get"}
+	params := url.Values{"q": {"value"}}
+	path := New().
+		SetHeaders(headers).
+		SetPayload(payload).
+		SetMethods(methods...).
+		SetParams(params)
+
+	start := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for i := 0; i < 200; i++ {
+			headers["X-Test"] = "changed"
+			payload[0] = 'X'
+			methods[0] = "POST"
+			params["q"][0] = "changed"
+		}
+	}()
+	defer func() { <-done }()
+	close(start)
+
+	for i := 0; i < 200; i++ {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/?q=value", nil)
+		path.HandleRequest(recorder, req)
+
+		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, "original", recorder.Header().Get("X-Test"))
+		assert.Equal(t, "payload", recorder.Body.String())
+	}
+}
+
+type payloadWriter struct {
+	header     http.Header
+	nilPayload bool
+}
+
+func (writer *payloadWriter) Header() http.Header {
+	return writer.header
+}
+
+func (*payloadWriter) WriteHeader(int) {}
+
+func (writer *payloadWriter) Write(payload []byte) (int, error) {
+	writer.nilPayload = payload == nil
 	return len(payload), nil
 }

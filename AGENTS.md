@@ -56,8 +56,8 @@ golangci-lint run ./...
 - Unknown paths return 404; all attempted requests count as hits.
 - A path requires an explicitly configured method and matching query parameters;
   unmatched requests return 403.
-- Server and path state are synchronized; `HitRecords` copies only the outer slice.
-- Callers must not mutate supplied configuration or nested recorded data concurrently.
+- Server and path state are synchronized; setters and `HitRecords` copy mutable data.
+- Callers must not mutate setter inputs during the setter call.
 
 </ArchitectureNotes>
 

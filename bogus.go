@@ -1,6 +1,6 @@
 // Package bogus provides configurable HTTP servers for tests.
-// Callers must not mutate supplied configuration or nested recorded data
-// concurrently with server operations.
+// Configuration inputs and recorded requests are copied to isolate callers
+// from concurrent server operations.
 package bogus
 
 import (
@@ -77,7 +77,9 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+	requestBody := make([]byte, len(bodyBytes))
+	copy(requestBody, bodyBytes)
+	r.Body = io.NopCloser(bytes.NewBuffer(requestBody))
 
 	b.mu.Lock()
 	b.hitRecords = append(b.hitRecords, HitRecord{
@@ -85,7 +87,7 @@ func (b *Bogus) HandlePaths(w http.ResponseWriter, r *http.Request) {
 		Path:   r.URL.Path,
 		Query:  r.URL.Query(),
 		Body:   bodyBytes,
-		Header: r.Header,
+		Header: r.Header.Clone(),
 	})
 
 	path, ok := b.paths[r.URL.Path]
@@ -108,8 +110,7 @@ func (b *Bogus) Hits() int {
 	return b.hits
 }
 
-// HitRecords returns a slice snapshot. Nested data remains shared and must not
-// be mutated concurrently with server operations or other readers.
+// HitRecords returns independent snapshots of recorded requests.
 func (b *Bogus) HitRecords() []HitRecord {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -119,7 +120,31 @@ func (b *Bogus) HitRecords() []HitRecord {
 	}
 
 	records := make([]HitRecord, len(b.hitRecords))
-	copy(records, b.hitRecords)
+	for i := range b.hitRecords {
+		record := b.hitRecords[i]
+		records[i] = record
+
+		if record.Body != nil {
+			records[i].Body = make([]byte, len(record.Body))
+			copy(records[i].Body, record.Body)
+		}
+
+		if record.Query != nil {
+			records[i].Query = make(url.Values, len(record.Query))
+			for key, values := range record.Query {
+				if values == nil {
+					records[i].Query[key] = nil
+					continue
+				}
+
+				copied := make([]string, len(values))
+				copy(copied, values)
+				records[i].Query[key] = copied
+			}
+		}
+
+		records[i].Header = record.Header.Clone()
+	}
 
 	return records
 }
