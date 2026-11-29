@@ -45,6 +45,7 @@ golangci-lint run ./...
 - `bogus.go`: server lifecycle, path routing, and request records.
 - `paths/`: endpoint matching and response configuration.
 - `*_test.go`: package tests and API examples.
+- `forge.yaml`: local development tasks.
 - `.github/workflows/`: lint and test workflow.
 
 </RepositoryLayout>

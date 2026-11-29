@@ -1,0 +1,42 @@
+project:
+  name: bogus
+
+steps:
+  clean:
+    help: Clean up generated files
+    cmd: go clean
+
+  coverage:
+    help: Generate the total code coverage
+    cmd: |
+      set -euo pipefail
+      profile="$(mktemp)"
+      trap 'rm -f "$profile"' EXIT
+      go test -covermode=count -coverprofile="$profile" ./...
+      go tool cover -func="$profile" | awk '/^total:/ { sub(/%$/, "", $3); print $3 }' | tee coverage.txt
+
+  fmt:
+    help: Format Go code
+    cmd: go fmt ./...
+
+  lint:
+    help: Run golangci-lint
+    cmd: golangci-lint run ./...
+
+  race_tests:
+    help: Run the race tests
+    cmd: go test -race ./...
+
+  test:
+    help: Run all available tests
+    steps:
+      - unit_test
+      - race_tests
+
+  unit_test:
+    help: Run the unit tests
+    cmd: go test ./...
+
+  vet:
+    help: Run go vet
+    cmd: go vet ./...
