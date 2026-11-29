@@ -78,13 +78,13 @@ func (p *Path) HandleRequest(w http.ResponseWriter, r *http.Request) {
 			passed, ok := vars[param]
 			if !ok {
 				w.WriteHeader(status)
-				w.Write(payload) //nolint,errcheck
+				w.Write(payload) //nolint:errcheck // A failed write cannot be recovered after sending headers.
 				return
 			}
 
 			if strings.Join(passed, "") != strings.Join(value, "") {
 				w.WriteHeader(status)
-				w.Write(payload) //nolint,errcheck
+				w.Write(payload) //nolint:errcheck // A failed write cannot be recovered after sending headers.
 				return
 			}
 		}
@@ -93,12 +93,12 @@ func (p *Path) HandleRequest(w http.ResponseWriter, r *http.Request) {
 	if p.hasMethod(r.Method) {
 		p.Hits++
 		w.WriteHeader(p.status)
-		w.Write(p.payload) //nolint,errcheck
+		w.Write(p.payload) //nolint:errcheck // A failed write cannot be recovered after sending headers.
 		return
 	}
 
 	w.WriteHeader(status)
-	w.Write(payload) //nolint,errcheck
+	w.Write(payload) //nolint:errcheck // A failed write cannot be recovered after sending headers.
 }
 
 func (p *Path) hasMethod(method string) bool {

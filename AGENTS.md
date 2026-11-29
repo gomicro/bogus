@@ -1,0 +1,73 @@
+# Agent Instructions
+
+<Overview>
+Bogus is a Go library for testing HTTP clients against configurable local
+servers and inspecting their recorded requests.
+</Overview>
+
+<TechStack>
+
+- Use latest Go; see `go.mod` for the module directive and CI for its toolchain.
+- Tests use Goblin and Gomega; CI runs `golangci-lint`.
+
+</TechStack>
+
+<BuildValidate>
+
+```sh
+go fmt ./...
+```
+
+```sh
+go vet ./...
+```
+
+```sh
+go build ./...
+```
+
+```sh
+go test ./...
+```
+
+```sh
+golangci-lint run ./...
+```
+
+</BuildValidate>
+
+<RepositoryLayout>
+
+- `bogus.go`: server lifecycle, path routing, and request records.
+- `paths/`: endpoint matching and response configuration.
+- `*_test.go`: package tests and API examples.
+- `.github/workflows/`: lint and test workflow.
+
+</RepositoryLayout>
+
+<ArchitectureNotes>
+
+- `New` starts an HTTP `httptest.Server`; `Close` releases it.
+- The server records requests before routing; unknown paths return 404.
+- A path requires an explicitly configured method and matching query parameters;
+  unmatched requests return 403.
+- Request records, hit counts, and path configuration are not synchronized.
+
+</ArchitectureNotes>
+
+<KeyConventions>
+
+- Close each server created in tests.
+- Preserve request recording and per-path response behavior when changing routing.
+- Configure allowed methods explicitly when adding a path.
+- Do not assume concurrent access to server state is safe.
+- Regenerate dependencies with Go tooling; do not edit `vendor/` directly.
+
+</KeyConventions>
+
+<Maintenance>
+Keep this file accurate and useful as the repository evolves. When changes or
+conversations establish confirmed, durable repository-wide facts or conventions,
+update this file and remove stale guidance. Follow the agreed change scope and
+approval workflow.
+</Maintenance>
