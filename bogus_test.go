@@ -86,6 +86,84 @@ func TestHitRecordsReturnsSliceSnapshot(t *testing.T) {
 	assert.Equal(t, "/", server.HitRecords()[0].Path)
 }
 
+func TestHitRecordsOwnsRequestAndSnapshotData(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+	body := []byte("payload")
+	req := httptest.NewRequest(http.MethodPost, "/?q=first&q=second", bytes.NewReader(body))
+	req.Header = http.Header{
+		"X-Test":  {"first", "second"},
+		"X-Empty": {},
+		"X-Nil":   nil,
+	}
+	server.HandlePaths(httptest.NewRecorder(), req)
+
+	body[0] = 'X'
+	req.Header["X-Test"][0] = "changed source"
+	records := server.HitRecords()
+	if !assert.Len(t, records, 1) {
+		return
+	}
+
+	assert.Equal(t, []string{"first", "second"}, records[0].Header["X-Test"])
+	assert.Equal(t, "payload", string(records[0].Body))
+	assert.Nil(t, records[0].Header["X-Nil"])
+	assert.NotNil(t, records[0].Header["X-Empty"])
+
+	records[0].Body[0] = 'X'
+	records[0].Query["q"][0] = "changed query"
+	delete(records[0].Query, "q")
+	records[0].Query["added"] = []string{"value"}
+	records[0].Header["X-Test"][0] = "changed header"
+	delete(records[0].Header, "X-Nil")
+
+	next := server.HitRecords()
+	if !assert.Len(t, next, 1) {
+		return
+	}
+
+	assert.Equal(t, "payload", string(next[0].Body))
+	assert.Equal(t, []string{"first", "second"}, next[0].Query["q"])
+	assert.NotContains(t, next[0].Query, "added")
+	assert.Equal(t, []string{"first", "second"}, next[0].Header["X-Test"])
+	assert.Contains(t, next[0].Header, "X-Nil")
+	assert.Nil(t, next[0].Header["X-Nil"])
+	assert.NotNil(t, next[0].Header["X-Empty"])
+}
+
+func TestHitRecordsOwnsReplacedRequestBody(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString("payload"))
+	server.HandlePaths(httptest.NewRecorder(), req)
+
+	body, ok := req.Body.(io.WriterTo)
+	if !assert.True(t, ok) {
+		return
+	}
+	_, err := body.WriteTo(mutatingWriter{})
+	if !assert.NoError(t, err) {
+		return
+	}
+
+	records := server.HitRecords()
+	if !assert.Len(t, records, 1) {
+		return
+	}
+	assert.Equal(t, "payload", string(records[0].Body))
+}
+
+type mutatingWriter struct{}
+
+func (mutatingWriter) Write(payload []byte) (int, error) {
+	if len(payload) > 0 {
+		payload[0] = 'X' //nolint:staticcheck // Deliberately test isolation from a mutating writer.
+	}
+	return len(payload), nil
+}
+
 func TestRequestBodyReadFailure(t *testing.T) {
 	t.Parallel()
 
@@ -364,4 +442,91 @@ func sendRequest(t *testing.T, req *http.Request) *http.Response {
 	})
 
 	return resp
+}
+
+func TestHitRecordsPreservesNilHeaderAndEmptyBody(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header = nil
+	server.HandlePaths(httptest.NewRecorder(), req)
+
+	records := server.HitRecords()
+	if !assert.Len(t, records, 1) {
+		return
+	}
+
+	assert.Nil(t, records[0].Header)
+	assert.NotNil(t, records[0].Body)
+	assert.Empty(t, records[0].Body)
+	assert.NotNil(t, records[0].Query)
+}
+
+func TestConcurrentRecordSnapshots(t *testing.T) {
+	t.Parallel()
+
+	const workers = 4
+	const iterations = 50
+	server, _ := newTestServer(t)
+	server.AddPath("/").SetMethods(http.MethodPost)
+
+	seed := httptest.NewRequest(http.MethodPost, "/?q=value", bytes.NewBufferString("payload"))
+	seed.Header.Set("X-Test", "original")
+	server.HandlePaths(httptest.NewRecorder(), seed)
+
+	start := make(chan struct{})
+	errs := make(chan error, workers+1)
+	var wg sync.WaitGroup
+	wg.Add(workers + 1)
+
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < iterations; i++ {
+			req := httptest.NewRequest(http.MethodPost, "/?q=value", bytes.NewBufferString("payload"))
+			req.Header.Set("X-Test", "original")
+			recorder := httptest.NewRecorder()
+			server.HandlePaths(recorder, req)
+			if recorder.Code != http.StatusOK {
+				errs <- fmt.Errorf("unexpected status: %d", recorder.Code)
+				return
+			}
+		}
+	}()
+
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < iterations; j++ {
+				records := server.HitRecords()
+				if len(records) == 0 || len(records[0].Body) == 0 ||
+					len(records[0].Query["q"]) == 0 || len(records[0].Header["X-Test"]) == 0 {
+					errs <- errors.New("record snapshot is missing expected data")
+					return
+				}
+
+				records[0].Body[0] = 'X'
+				records[0].Query["q"][0] = "changed"
+				records[0].Header["X-Test"][0] = "changed"
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		assert.NoError(t, err)
+	}
+	records := server.HitRecords()
+	if !assert.Len(t, records, iterations+1) {
+		return
+	}
+
+	assert.Equal(t, "payload", string(records[0].Body))
+	assert.Equal(t, "value", records[0].Query.Get("q"))
+	assert.Equal(t, "original", records[0].Header.Get("X-Test"))
 }
